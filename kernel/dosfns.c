@@ -184,6 +184,16 @@ DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
     dta = bp;
     XferCount = remote_rw(REM_READ, s, n);
     dta = save_dta;
+    /* lock violation: MS-DOS returns access denied, ext error 0x21,
+       class 0x0a, action 0x02, locus 0x01 */
+    if ((LONG)XferCount == DE_LOCK)
+    {
+      CritErrCode = -DE_LOCK;
+      CritErrClass  = EC_LOCKED;
+      CritErrAction = EA_DELAY;
+      CritErrLocus  = EL_UNKNOWN;
+      return DE_ACCESS;
+    }
     return XferCount;
   }
 
@@ -225,6 +235,14 @@ DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
     int rc = share_access_check(s->sft_shroff, s->sft_posit,
                                  (UDWORD)n, s->sft_dcb->dpb_device,
                                  0x3f);
+    if (rc == DE_LOCK)
+    {
+      CritErrCode = -DE_LOCK;
+      CritErrClass  = EC_LOCKED;
+      CritErrAction = EA_DELAY;
+      CritErrLocus  = EL_UNKNOWN;
+      return DE_ACCESS;
+    }
     if (rc != SUCCESS)
       return rc;
   }
@@ -274,6 +292,16 @@ DWORD DosWriteSftUnchecked(int sft_idx, size_t n, __XFAR(void)bp)
     dta = bp;
     XferCount = remote_rw(REM_WRITE, s, n);
     dta = save_dta;
+    /* lock violation: MS-DOS returns access denied, ext error 0x21,
+       class 0x0a, action 0x02, locus 0x01 */
+    if ((LONG)XferCount == DE_LOCK)
+    {
+      CritErrCode = -DE_LOCK;
+      CritErrClass  = EC_LOCKED;
+      CritErrAction = EA_DELAY;
+      CritErrLocus  = EL_UNKNOWN;
+      return DE_ACCESS;
+    }
     return XferCount;
   }
 
@@ -316,6 +344,14 @@ DWORD DosWriteSftUnchecked(int sft_idx, size_t n, __XFAR(void)bp)
     int rc = share_access_check(s->sft_shroff, s->sft_posit,
                                  (UDWORD)n, s->sft_dcb->dpb_device,
                                  0x40);
+    if (rc == DE_LOCK)
+    {
+      CritErrCode = -DE_LOCK;
+      CritErrClass  = EC_LOCKED;
+      CritErrAction = EA_DELAY;
+      CritErrLocus  = EL_UNKNOWN;
+      return DE_ACCESS;
+    }
     if (rc != SUCCESS)
       return rc;
   }
@@ -631,6 +667,19 @@ long DosOpenSft(const char FAR * fname, unsigned flags, unsigned attrib)
         sftp->sft_count++;
       return sft_idx | ((long)status << 16);
     }
+
+    /* redirector reports a sharing violation as 0x20, which is not a
+       valid error for open/create, so return access denied but keep
+       the sharing violation as the extended error, as MSDOS 6.22 does */
+    if (status == DE_SHARING)
+    {
+      CritErrCode = -DE_SHARING;
+      CritErrClass  = EC_LOCKED;
+      CritErrAction = EA_DELAY;
+      CritErrLocus  = EL_DISK;
+      return DE_ACCESS;
+    }
+
     return status;
   }
 
@@ -668,7 +717,34 @@ long DosOpenSft(const char FAR * fname, unsigned flags, unsigned attrib)
                           flags & 0x03, (flags >> 4) & 0x07,
                           !!(attrib & D_RDONLY),
                           cdsp->cdsDpb->dpb_device, 0x3d)) < 0)
+    {
+      /* if sharing error return failure and set extended error */
+      if (sftp->sft_shroff == DE_SHARING)
+      {
+        CritErrCode = -DE_FAILINT24;
+        CritErrClass  = EC_UNKNOWN;
+        CritErrAction = EA_ABORT;
+        CritErrLocus  = EL_UNKNOWN;
+        return DE_ACCESS;
+      }
+      if (sftp->sft_shroff == DE_LOCK)
+      {
+        CritErrCode = -DE_LOCK;
+        CritErrClass  = EC_LOCKED;
+        CritErrAction = EA_DELAY;
+        CritErrLocus  = EL_DISK;
+        return DE_ACCESS;
+      }
+      if (sftp->sft_shroff == DE_ACCESS)
+      {
+        CritErrCode = -DE_SHARING;
+        CritErrClass  = EC_LOCKED;
+        CritErrAction = EA_DELAY;
+        CritErrLocus  = EL_DISK;
+        return DE_ACCESS;
+      }
       return sftp->sft_shroff;
+    }
   }
 
 /* /// End of additions for SHARE.  - Ron Cemer */
@@ -1390,13 +1466,26 @@ COUNT DosMkRmdir(const char FAR * dir, int action)
 COUNT DosLockUnlock(COUNT hndl, LONG pos, LONG len, COUNT unlock)
 {
   sft FAR *s;
+  COUNT rc;
 
   /* Get the SFT block that contains the SFT      */
   if (FP_OFF(s = get_sft(hndl)) == (UWORD) - 1)
     return DE_INVLDHNDL;
 
   if (s->sft_flags & SFT_FSHARED)
-    return do_remote_lock_unlock(s, pos, len, unlock);
+  {
+    rc = do_remote_lock_unlock(s, pos, len, unlock);
+    /* lock violation: MS-DOS returns it directly, ext error 0x21,
+       class 0x0a, action 0x02, locus 0x02 */
+    if (rc == DE_LOCK)
+    {
+      CritErrCode = -rc;
+      CritErrClass  = EC_LOCKED;
+      CritErrAction = EA_DELAY;
+      CritErrLocus  = EL_DISK;
+    }
+    return rc;
+  }
 
   /* Invalid function unless SHARE is installed or remote. */
   if (!IsShareInstalled(FALSE))
@@ -1407,7 +1496,15 @@ COUNT DosLockUnlock(COUNT hndl, LONG pos, LONG len, COUNT unlock)
     return DE_LOCK;
 
   /* Let SHARE do the work. */
-  return share_lock_unlock(s->sft_shroff, pos, len, unlock);
+  rc = share_lock_unlock(s->sft_shroff, pos, len, unlock);
+  if (rc == DE_LOCK)
+  {
+    CritErrCode = -rc;
+    CritErrClass  = EC_LOCKED;
+    CritErrAction = EA_DELAY;
+    CritErrLocus  = EL_DISK;
+  }
+  return rc;
 }
 
 /* /// End of additions for SHARE.  - Ron Cemer */

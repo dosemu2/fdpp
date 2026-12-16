@@ -62,10 +62,43 @@ static BYTE *error_hRcsId =
 
 #define DE_INVLDPARM    -0x57   /* invalid parameter */
 
-#define DE_SHARING	-32
-#define DE_LOCK		-33
+#define DE_SHARING      -32
+#define DE_LOCK         -33
 
 #define DE_FILEEXISTS   -80     /* File exists                  */
+#define DE_FAILINT24    -83     /* fail on INT 24h              */
+
+/* Extended error information (INT 21h/59h)                     */
+/* Error class (returned in BH)                                 */
+#define EC_OUTRES       0x01    /* out of resource              */
+#define EC_TEMPSIT      0x02    /* temporary situation          */
+#define EC_AUTH         0x03    /* authorization (denied)       */
+#define EC_INTRNL       0x04    /* internal system error        */
+#define EC_HARDWARE     0x05    /* hardware failure             */
+#define EC_SYSFAIL      0x06    /* system failure               */
+#define EC_APPERR       0x07    /* application program error    */
+#define EC_NOTFND       0x08    /* not found                    */
+#define EC_BADFMT       0x09    /* bad format                   */
+#define EC_LOCKED       0x0a    /* locked                       */
+#define EC_MEDIA        0x0b    /* media error                  */
+#define EC_EXISTS       0x0c    /* already exists               */
+#define EC_UNKNOWN      0x0d    /* unknown                      */
+
+/* Recommended action (returned in BL)                          */
+#define EA_RETRY        0x01    /* retry                        */
+#define EA_DELAY        0x02    /* delayed retry                */
+#define EA_USER         0x03    /* prompt user to re-enter input*/
+#define EA_ABORT        0x04    /* abort after cleanup          */
+#define EA_EXIT         0x05    /* immediate abort              */
+#define EA_IGNORE       0x06    /* ignore                       */
+#define EA_INTERV       0x07    /* retry after user intervention*/
+
+/* Error locus (returned in CH)                                 */
+#define EL_UNKNOWN      0x01    /* unknown or not appropriate   */
+#define EL_DISK         0x02    /* block device (disk)          */
+#define EL_NET          0x03    /* network related              */
+#define EL_SERIAL       0x04    /* serial device                */
+#define EL_MEMORY       0x05    /* memory related               */
 
 /* Critical error flags                                         */
 #define EFLG_READ       0x00    /* Read error                   */
