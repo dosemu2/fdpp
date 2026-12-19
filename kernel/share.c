@@ -359,18 +359,10 @@ WORD share_access_check(
 {
 	int err = do_access_check(fileno, ofs, len, 1);
 	if (err) {
-		if (lpDevice) {
-			file_t *fptr = &file_table[fileno];
-			UWORD flags;
-			UWORD err;
-
-			flags = 0x0e00;	/* disk I/O; fail allowed; data area */
-			err = 0x0e;	/* lock violation */
-			if ( (fptr->filename[0]!='\0') && (fptr->filename[1]==':') )
-				flags |= fptr->filename[0]-'A';
-			share_criterr(flags, err, lpDevice, ax);
-		}
-		return DE_ACCESS;		/* access denied */
+		/* MS-DOS raises no INT 24h for a lock violation on a
+		   SH_DENYNO handle; the caller turns this into AX=5 with
+		   extended error 0x21. */
+		return DE_LOCK;		/* lock violation */
 	}
 	return 0;
 }
