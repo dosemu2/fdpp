@@ -112,6 +112,9 @@ static BYTE *error_hRcsId =
 #define EFLG_IGNORE     0x20    /* Handler can ignore           */
 #define EFLG_CHAR       0x80    /* Error in char or FAT image   */
 
+/* INT 24h error codes (passed in DI)                           */
+#define E24_GEN_FAILURE 0x0c    /* general failure              */
+
 /* error results returned after asking user                     */
 /* MS-DOS compatible -- returned by CriticalError               */
 #define CONTINUE        0

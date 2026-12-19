@@ -1362,7 +1362,23 @@ COUNT DosSetFattr(const char FAR * name, UWORD attrib)
     /* SHARE refuses to change attrs if file is opened */
     if (share_is_file_open(PriPathName, &mode, &psp) &&
         (((mode >> 8) != 0 /* SHARE_COMPAT */) || psp != cu_psp))
+    {
+      /* MS-DOS treats this like a compat-mode open: if the file is open
+         in a sharing mode, raise INT 24h */
+      if ((mode >> 8) != 0 /* SHARE_COMPAT */)
+      {
+        int drive = PriPathName[0] - 'A';
+        struct cds FAR *cdsp = get_cds(drive);
+        if (cdsp && cdsp->cdsDpb)
+          share_criterr(((EFLG_RETRY | EFLG_ABORT | EFLG_DIR) << 8) | drive,
+            E24_GEN_FAILURE, cdsp->cdsDpb->dpb_device, 0x43);
+        CritErrCode = -DE_FAILINT24;
+        CritErrClass  = EC_UNKNOWN;
+        CritErrAction = EA_ABORT;
+        CritErrLocus  = EL_UNKNOWN;
+      }
       return DE_ACCESS;
+    }
   }
   return dos_setfattr(PriPathName, attrib);
 }
