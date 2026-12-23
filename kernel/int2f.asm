@@ -146,6 +146,7 @@ Int2f?prev:
                push bp
                mov bp, sp
                push WORD [bp+6]        ; sync flags
+               and  WORD [bp-2], 0xff  ; keep IF cleared
                popf
                pop bp
                jmp far [cs:_prev_int2f_handler]
