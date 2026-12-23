@@ -447,7 +447,9 @@ dispatch:
       lr.AH == 0x6c)
   {
     CLEAR_CARRY_FLAG();
-    if (lr.AH != 0x59)
+    /* MS-DOS keeps the extended error of the last failed call across
+       successful memory calls (48h-4Ah) so only set it on failure below */
+    if (lr.AH != 0x59 && (lr.AH < 0x48 || lr.AH > 0x4a))
       CritErrCode = SUCCESS;
   }
   /* Clear carry by default for these functions */
@@ -1686,6 +1688,29 @@ short_check:
 error_invalid:
   rc = DE_INVLDFUNC;
 error_exit:
+  if (lr.AH >= 0x48 && lr.AH <= 0x4a)
+  {
+    /* class/action/locus as in MS-DOS ERR_TABLE_21 */
+    CritErrCode = -rc;
+    switch (rc)
+    {
+    case DE_MCBDESTRY:
+      CritErrClass  = EC_APPERR;
+      CritErrAction = EA_EXIT;
+      CritErrLocus  = EL_MEMORY;
+      break;
+    case DE_NOMEM:
+      CritErrClass  = EC_OUTRES;
+      CritErrAction = EA_ABORT;
+      CritErrLocus  = EL_MEMORY;
+      break;
+    case DE_INVLDMCB:
+      CritErrClass  = EC_APPERR;
+      CritErrAction = EA_ABORT;
+      CritErrLocus  = EL_MEMORY;
+      break;
+    }
+  }
   lr.AX = -rc;
   if (CritErrCode == SUCCESS)
     CritErrCode = lr.AX;      /* Maybe set */
