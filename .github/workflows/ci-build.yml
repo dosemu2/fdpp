@@ -16,14 +16,24 @@ env:
 
 jobs:
   Build_and_test:
-    name: Build and test
+    name: Build and test (${{ matrix.os }})
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
 
     if: contains(github.event.head_commit.message, '[skip ci]') == false
 
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
 
     steps:
     - uses: actions/checkout@v6
+
+    # The 26.04 image asks apt for amd64v3 packages only, and not every PPA has
+    # them all.  apt.conf is read last, so this wins over apt.conf.d.
+    - name: Use the plain amd64 packages
+      run: echo '#clear APT::Architecture-Variants;' | sudo tee -a /etc/apt/apt.conf
 
     - name: Package install
       run: ./ci_prereq.sh
