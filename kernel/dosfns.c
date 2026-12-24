@@ -222,8 +222,10 @@ DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_check(s->sft_shroff, s->sft_posit,
-                                 (UDWORD)n, s->sft_dcb->dpb_device,
+    /* INT 24h is raised only for compatibility mode and FCB opens */
+    BOOL crit = (s->sft_mode & _O_FCB) || !(s->sft_mode & 0x70);
+    int rc = share_access_check(s->sft_shroff, s->sft_posit, (UDWORD)n,
+                                 crit ? s->sft_dcb->dpb_device : NULL,
                                  0x3f);
     if (rc != SUCCESS)
       return rc;
@@ -313,8 +315,10 @@ DWORD DosWriteSftUnchecked(int sft_idx, size_t n, __XFAR(void)bp)
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_check(s->sft_shroff, s->sft_posit,
-                                 (UDWORD)n, s->sft_dcb->dpb_device,
+    /* INT 24h is raised only for compatibility mode and FCB opens */
+    BOOL crit = (s->sft_mode & _O_FCB) || !(s->sft_mode & 0x70);
+    int rc = share_access_check(s->sft_shroff, s->sft_posit, (UDWORD)n,
+                                 crit ? s->sft_dcb->dpb_device : NULL,
                                  0x40);
     if (rc != SUCCESS)
       return rc;
