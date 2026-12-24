@@ -515,6 +515,9 @@ WORD share_lock_unlock(WORD fileno, UDWORD ofs, UDWORD len, WORD unlock);       
              0 if not */
 WORD share_is_file_open(__FAR(const char) filename, UWORD *mode, UWORD *psp);
 
+extern BOOL ext_error_set;
+VOID set_ext_error(COUNT rc, UBYTE locus);
+COUNT compat_error(UBYTE func, COUNT rc);
 WORD ASMFUNC share_criterr(WORD flags, WORD err, __FAR(struct dhdr) lpDevice, UWORD ax);
 
 DWORD ASMPASCAL call_nls(UWORD,__FAR(VOID), UWORD, UWORD, UWORD, UWORD);

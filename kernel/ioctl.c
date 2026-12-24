@@ -266,6 +266,7 @@ COUNT DosDevIOctl(lregs * r)
   if (CharReqHdr.r_status & S_ERROR)
   {
     CritErrCode = (CharReqHdr.r_status & S_MASK) + 0x13;
+    ext_error_set = TRUE;
     return DE_ACCESS;
   }
 
