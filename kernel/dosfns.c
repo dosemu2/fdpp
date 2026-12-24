@@ -222,8 +222,10 @@ DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_check(s->sft_shroff, s->sft_posit,
-                                 (UDWORD)n, s->sft_dcb->dpb_device,
+    /* INT 24h is raised only for compatibility mode and FCB opens */
+    BOOL crit = (s->sft_mode & _O_FCB) || !(s->sft_mode & 0x70);
+    int rc = share_access_check(s->sft_shroff, s->sft_posit, (UDWORD)n,
+                                 crit ? s->sft_dcb->dpb_device : NULL,
                                  0x3f);
     if (rc != SUCCESS)
       return rc;
@@ -313,8 +315,10 @@ DWORD DosWriteSftUnchecked(int sft_idx, size_t n, __XFAR(void)bp)
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_check(s->sft_shroff, s->sft_posit,
-                                 (UDWORD)n, s->sft_dcb->dpb_device,
+    /* INT 24h is raised only for compatibility mode and FCB opens */
+    BOOL crit = (s->sft_mode & _O_FCB) || !(s->sft_mode & 0x70);
+    int rc = share_access_check(s->sft_shroff, s->sft_posit, (UDWORD)n,
+                                 crit ? s->sft_dcb->dpb_device : NULL,
                                  0x40);
     if (rc != SUCCESS)
       return rc;
@@ -1284,9 +1288,20 @@ COUNT DosSetFattr(const char FAR * name, UWORD attrib)
   {
     UWORD mode, psp;
     /* SHARE refuses to change attrs if file is opened */
-    if (share_is_file_open(PriPathName, &mode, &psp) &&
+    while (share_is_file_open(PriPathName, &mode, &psp) &&
         (((mode >> 8) != 0 /* SHARE_COMPAT */) || psp != cu_psp))
-      return DE_ACCESS;
+    {
+      int drive = PriPathName[0] - 'A';
+      struct cds FAR *cdsp = get_cds(drive);
+
+      /* MS-DOS treats this like a compat-mode open: if the file is open
+         in a sharing mode, raise INT 24h */
+      if ((mode >> 8) == 0 || !cdsp || !cdsp->cdsDpb)
+        return DE_ACCESS;
+      if (share_criterr(((EFLG_RETRY | EFLG_ABORT | EFLG_DIR) << 8) | drive,
+            E24_GEN_FAILURE, cdsp->cdsDpb->dpb_device, 0x43) != RETRY)
+        return DE_FAILINT24;
+    }
   }
   return dos_setfattr(PriPathName, attrib);
 }

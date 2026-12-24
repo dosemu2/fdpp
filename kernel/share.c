@@ -168,6 +168,9 @@ static void free_file_table_entry(int fileno) {
 
 #define fnmatches(fn1, fn2) (strcmp(fn1, fn2) == 0)
 
+	/* do_open_check(): the INT 24h handler wants a retry */
+#define OPEN_RETRY -0x7fff
+
 static WORD do_open_check(
 	UWORD fileno,		/* file_table entry number */
 	BOOL rdonly,
@@ -220,7 +223,6 @@ static WORD do_open_check(
 			/* fall through */
 		case 1:		/* fail with error code 05h */
 			free_file_table_entry(fileno);
-			/* XXX contrary to RBIL, testlock.exe expects error 20h here -stsp*/
 			return DE_SHARING;
 
 		case 4:		/* succeed if file read-only, else fail with int 24h */
@@ -232,14 +234,16 @@ static WORD do_open_check(
 				UWORD flags;
 				UWORD err;
 
-				flags = 0x0e00;	/* disk I/O; fail allowed; data area */
-				err = 0x0d;	/* sharing violation */
+				/* directory area; fail and retry allowed */
+				flags = (EFLG_RETRY | EFLG_ABORT | EFLG_DIR) << 8;
+				err = E24_GEN_FAILURE;
 				if ( (fptr->filename[0]!='\0') && (fptr->filename[1]==':') )
 					flags |= fptr->filename[0]-'A';
 				free_file_table_entry(fileno);
-				share_criterr(flags, err, lpDevice, ax);
+				if (share_criterr(flags, err, lpDevice, ax) == RETRY)
+					return OPEN_RETRY;
 			}
-			return DE_SHARING;			/* sharing violation */
+			return DE_FAILINT24;
 		}
 		break;
 	}
@@ -263,7 +267,8 @@ WORD share_open_file
 {
 
 	unsigned int i;
-	int fileno = -1;
+	int fileno;
+	WORD rc;
 	file_t *fptr;
 
 		/* Whack off unused bits in the share mode
@@ -284,25 +289,29 @@ WORD share_open_file
 	if ( (openmode < OPEN_READ_ONLY) || (openmode > OPEN_READ_WRITE) )
 		openmode = OPEN_READ_ONLY;
 
-	for (i = 0; i < file_table_size; i++) {
-		if (file_table[i].filename[0] == '\0') {
-			fileno = i;
-			break;
+	do {
+		fileno = -1;
+		for (i = 0; i < file_table_size; i++) {
+			if (file_table[i].filename[0] == '\0') {
+				fileno = i;
+				break;
+			}
 		}
-	}
-	if (fileno == -1) return -1;
-	fptr = &file_table[fileno];
+		if (fileno == -1) return -1;
+		fptr = &file_table[fileno];
 
-		/* Copy the filename into ftpr->filename. */
-	for (i = 0; i < sizeof(fptr->filename); i++) {
-		if ((fptr->filename[i] = filename[i]) == '\0') break;
-	}
-	fptr->psp = psp;
-	fptr->openmode = (unsigned char)openmode;
-	fptr->sharemode = (unsigned char)sharemode;
-		/* Do the sharing check and return fileno if
-		   okay, or < 0 (and free the entry) if error. */
-	return do_open_check(fileno, rdonly, lpDevice, ax);
+			/* Copy the filename into ftpr->filename. */
+		for (i = 0; i < sizeof(fptr->filename); i++) {
+			if ((fptr->filename[i] = filename[i]) == '\0') break;
+		}
+		fptr->psp = psp;
+		fptr->openmode = (unsigned char)openmode;
+		fptr->sharemode = (unsigned char)sharemode;
+			/* Do the sharing check and return fileno if
+			   okay, or < 0 (and free the entry) if error. */
+		rc = do_open_check(fileno, rdonly, lpDevice, ax);
+	} while (rc == OPEN_RETRY);
+	return rc;
 }
 
 	/* DOS calls this to record the fact that it has successfully
@@ -358,20 +367,16 @@ WORD share_access_check(
 	 struct dhdr FAR * lpDevice,	/* allow a critical error to be generated */
 	 UWORD ax)
 {
-	int err = do_access_check(fileno, ofs, len, 1);
-	if (err) {
-		if (lpDevice) {
-			file_t *fptr = &file_table[fileno];
-			UWORD flags;
-			UWORD err;
+	while (do_access_check(fileno, ofs, len, 1)) {
+		UWORD flags = (EFLG_RETRY | EFLG_ABORT | EFLG_DATA) << 8;
 
-			flags = 0x0e00;	/* disk I/O; fail allowed; data area */
-			err = 0x0e;	/* lock violation */
-			if ( (fptr->filename[0]!='\0') && (fptr->filename[1]==':') )
-				flags |= fptr->filename[0]-'A';
-			share_criterr(flags, err, lpDevice, ax);
-		}
-		return DE_ACCESS;		/* access denied */
+		if (!lpDevice)
+			return DE_LOCK;		/* lock violation */
+		if (ax == 0x40)
+			flags |= EFLG_WRITE << 8;
+		flags |= file_table[fileno].filename[0] - 'A';
+		if (share_criterr(flags, E24_GEN_FAILURE, lpDevice, ax) != RETRY)
+			return DE_FAILINT24;
 	}
 	return 0;
 }
