@@ -238,6 +238,11 @@ static WORD do_open_check(
 					flags |= fptr->filename[0]-'A';
 				free_file_table_entry(fileno);
 				share_criterr(flags, err, lpDevice, ax);
+			} else {
+				/* No device: the caller is going to retry and
+				   doesn't want INT 24h yet.  The entry must
+				   be freed here too, or each retry leaks one. */
+				free_file_table_entry(fileno);
 			}
 			return DE_SHARING;			/* sharing violation */
 		}

@@ -36,8 +36,8 @@ __ASM_FAR(sft, lpCurSft) SEMIC
 __ASM(UWORD, return_code) SEMIC       /* Process termination rets             */
 __ASM(keyboard, kb_buf) SEMIC
 __ASM_ARR(char, local_buffer, LINEBUFSIZE0A) SEMIC
-__ASM(BYTE, NetDelay) SEMIC
-__ASM(BYTE, NetRetry) SEMIC
+__ASM(UWORD, NetDelay) SEMIC
+__ASM(UWORD, NetRetry) SEMIC
 __ASM(UWORD, first_mcb) SEMIC         /* Start of user memory                 */
 __ASM(UWORD, uppermem_root) SEMIC
 __ASM_FAR(struct dhdr, _clock_) SEMIC /* CLOCK$ device                        */
