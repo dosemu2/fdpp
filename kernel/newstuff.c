@@ -306,7 +306,8 @@ COUNT truename(__XFAR(const char) src, char FAR *dest, COUNT mode)
     if (!dhp)
       return DE_PATHNOTFND;
   } else {
-    dhp = IsDevice(src); /* returns header if -char- device */
+    /* returns header if -char- device */
+    dhp = (mode & CDS_MODE_NO_DEV) ? NULL : IsDevice(src);
   }
   /* Do we have a drive?                                          */
   if (i > 1 && src[1] == ':')
