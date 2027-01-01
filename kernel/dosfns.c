@@ -1172,7 +1172,9 @@ COUNT DosFindFirst(UCOUNT attr, const char FAR * name)
   REG dmatch FAR *dmp = dta;
 
   rc = truename(name, PriPathName,
-                CDS_MODE_CHECK_DEV_PATH | CDS_MODE_ALLOW_WILDCARDS);
+                CDS_MODE_CHECK_DEV_PATH | CDS_MODE_ALLOW_WILDCARDS |
+                /* DOS never finds devices when searching for a label */
+                ((attr & D_VOLID) ? CDS_MODE_NO_DEV : 0));
   if (rc < SUCCESS)
     return rc;
 
