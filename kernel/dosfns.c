@@ -153,60 +153,6 @@ sft FAR *get_sft(UCOUNT hndl)
   return idx_to_sft(get_sft_idx(hndl));
 }
 
-/* Wait before the next attempt to access a busy file.  MS-DOS spins
-   NetDelay * 64K times here, we wait 1us per spin and let others run. */
-STATIC VOID share_delay(VOID)
-{
-  iregs regs = {};
-
-  if (!NetDelay)
-    return;
-  regs.a.x = 0x8600;
-  regs.c.x = NetDelay;          /* cx:dx = time in us */
-  call_intr(0x15, MK_FAR_SCP(regs));
-}
-
-/* Retry the sharing check NetRetry times.  Only the last attempt is
-   allowed to raise INT 24h. */
-STATIC WORD share_open_retry(unsigned flags, BOOL rdonly,
-                             struct dhdr FAR *dev)
-{
-  WORD openmode = flags & 0x03;
-  WORD sharemode = (flags >> 4) & 0x07;
-  UWORD retry;
-
-  for (retry = NetRetry; retry; retry--)
-  {
-    /* NULL instead of dev: fail silently, without INT 24h */
-    WORD rc = share_open_file(PriPathName, cu_psp, openmode, sharemode,
-                              rdonly, NULL, 0x3d);
-    if (rc >= -1)               /* success or no free entries */
-      return rc;
-    share_delay();
-  }
-  /* the last attempt: pass dev, so that INT 24h is raised on failure */
-  return share_open_file(PriPathName, cu_psp, openmode, sharemode,
-                         rdonly, dev, 0x3d);
-}
-
-/* The same for the check for locked regions on read and write */
-STATIC WORD share_access_retry(sft FAR *s, size_t n, struct dhdr FAR *dev,
-                               UWORD ax)
-{
-  UWORD retry;
-
-  for (retry = NetRetry; retry; retry--)
-  {
-    /* NULL instead of dev: fail silently, without INT 24h */
-    if (share_access_check(s->sft_shroff, s->sft_posit, (UDWORD)n,
-                           NULL, ax) == SUCCESS)
-      return SUCCESS;
-    share_delay();
-  }
-  /* the last attempt: pass dev, so that INT 24h is raised on failure */
-  return share_access_check(s->sft_shroff, s->sft_posit, (UDWORD)n, dev, ax);
-}
-
 DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
     BOOL check_break)
 {
@@ -276,7 +222,9 @@ DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_retry(s, n, s->sft_dcb->dpb_device, 0x3f);
+    int rc = share_access_check(s->sft_shroff, s->sft_posit,
+                                 (UDWORD)n, s->sft_dcb->dpb_device,
+                                 0x3f);
     if (rc != SUCCESS)
       return rc;
   }
@@ -365,7 +313,9 @@ DWORD DosWriteSftUnchecked(int sft_idx, size_t n, __XFAR(void)bp)
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_retry(s, n, s->sft_dcb->dpb_device, 0x40);
+    int rc = share_access_check(s->sft_shroff, s->sft_posit,
+                                 (UDWORD)n, s->sft_dcb->dpb_device,
+                                 0x40);
     if (rc != SUCCESS)
       return rc;
   }
@@ -714,8 +664,10 @@ long DosOpenSft(const char FAR * fname, unsigned flags, unsigned attrib)
     if (!cdsp || !cdsp->cdsDpb)
       return DE_ACCESS;
     if ((sftp->sft_shroff =
-         share_open_retry(flags, !!(attrib & D_RDONLY),
-                          cdsp->cdsDpb->dpb_device)) < 0)
+         share_open_file(PriPathName, cu_psp,
+                          flags & 0x03, (flags >> 4) & 0x07,
+                          !!(attrib & D_RDONLY),
+                          cdsp->cdsDpb->dpb_device, 0x3d)) < 0)
       return sftp->sft_shroff;
   }
 
