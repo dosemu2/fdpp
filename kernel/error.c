@@ -87,6 +87,59 @@ VOID fatal(BYTE * err_msg)
 #endif
 #endif
 
+/* the current call has recorded a device error in CritErrCode */
+BOOL ext_error_set;
+
+/* class/action/locus for extended errors, as in MS-DOS ERR_TABLE_21;
+   locus 0 means that the caller decides */
+static const struct {
+  BYTE code, err_class, action, locus;
+} ext_err_tab[] = {
+  {-DE_FILENOTFND, EC_NOTFND, EA_USER, EL_DISK},
+  {-DE_PATHNOTFND, EC_NOTFND, EA_USER, EL_DISK},
+  {-DE_TOOMANY, EC_OUTRES, EA_ABORT, EL_UNKNOWN},
+  {-DE_ACCESS, EC_AUTH, EA_USER, 0},
+  {-DE_INVLDHNDL, EC_APPERR, EA_ABORT, EL_UNKNOWN},
+  {-DE_MCBDESTRY, EC_APPERR, EA_EXIT, EL_MEMORY},
+  {-DE_NOMEM, EC_OUTRES, EA_ABORT, EL_MEMORY},
+  {-DE_INVLDMCB, EC_APPERR, EA_ABORT, EL_MEMORY},
+  {-DE_SHARING, EC_LOCKED, EA_DELAY, EL_DISK},
+  {-DE_LOCK, EC_LOCKED, EA_DELAY, 0},
+  {-DE_FAILINT24, EC_UNKNOWN, EA_ABORT, EL_UNKNOWN},
+};
+
+/* Record the extended error for a failed call.  Successful calls leave
+   the old one alone, as MS-DOS does. */
+VOID set_ext_error(COUNT rc, UBYTE locus)
+{
+  int i;
+
+  if (ext_error_set)            /* a device error was recorded already */
+    return;
+
+  CritErrCode = -rc;
+  CritErrLocus = locus;
+  for (i = 0; i < (int)(sizeof(ext_err_tab) / sizeof(ext_err_tab[0])); i++)
+  {
+    if (ext_err_tab[i].code != -rc)
+      continue;
+    CritErrClass = ext_err_tab[i].err_class;
+    CritErrAction = ext_err_tab[i].action;
+    if (ext_err_tab[i].locus)
+      CritErrLocus = ext_err_tab[i].locus;
+    break;
+  }
+}
+
+/* DOS 3+ errors are reported as "access denied" by the DOS 2 calls */
+COUNT compat_error(UBYTE func, COUNT rc)
+{
+  if (func != 0x5c &&
+      (rc == DE_SHARING || rc == DE_LOCK || rc == DE_FAILINT24))
+    return DE_ACCESS;
+  return rc;
+}
+
 COUNT DoCriticalError(COUNT nFlag, COUNT nDrive, COUNT nError, struct dhdr FAR * lpDevice)
 {
 #if 0
@@ -103,6 +156,7 @@ COUNT DoCriticalError(COUNT nFlag, COUNT nDrive, COUNT nError, struct dhdr FAR *
 COUNT char_error(request FAR * rq, struct dhdr FAR * lpDevice)
 {
   CritErrCode = (rq->r_status & S_MASK) + 0x13;
+  ext_error_set = TRUE;
   return DoCriticalError(EFLG_CHAR | EFLG_ABORT | EFLG_RETRY | EFLG_IGNORE,
                        0, rq->r_status & S_MASK, lpDevice);
 }
@@ -112,6 +166,7 @@ COUNT block_error(request FAR * rq, COUNT nDrive, struct dhdr FAR * lpDevice,
                   int mode)
 {
   CritErrCode = (rq->r_status & S_MASK) + 0x13;
+  ext_error_set = TRUE;
   return DoCriticalError(EFLG_ABORT | EFLG_RETRY | EFLG_IGNORE |
                        (mode == DSKWRITE ? EFLG_WRITE : 0),
                        nDrive, rq->r_status & S_MASK, lpDevice);

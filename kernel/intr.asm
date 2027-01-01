@@ -168,7 +168,8 @@ _share_criterr:
                 mov     di,  [ss:bx + 24 + 2]   ; err
                 mov     ax,  [ss:bx + 24 + 0]   ; flags
                 int     24h
-                pop     ax
+                mov     ah, 0                   ; al = action
+                add     sp, 2                   ; skip ax
                 pop     bx
                 pop     cx
                 pop     dx
@@ -178,7 +179,9 @@ _share_criterr:
                 pop     ds
                 pop     es
                 add     sp, 6
-criterr_ret:
+                ret
+criterr_ret:                            ; handler dropped our frame
+                mov     ax, 3                   ; fail
                 ret
 
 

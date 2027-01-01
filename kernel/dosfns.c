@@ -153,6 +153,21 @@ sft FAR *get_sft(UCOUNT hndl)
   return idx_to_sft(get_sft_idx(hndl));
 }
 
+/* SHARE reports a conflict, and its NetRetry attempts are over.  Like
+   MS-DOS, raise INT 24h if the file is opened in compatibility mode or by
+   FCB.  Return SUCCESS to try again if the handler wants that, or the
+   error to fail with. */
+STATIC COUNT share_error(COUNT rc, unsigned mode, UBYTE flags, UBYTE drive,
+                         struct dhdr FAR *dev, UWORD ax)
+{
+  if (!(mode & _O_FCB) && (mode & 0x70) != _O_COMPAT)
+    return rc;
+  if (share_criterr(((EFLG_RETRY | EFLG_ABORT | flags) << 8) | drive,
+                    E24_GEN_FAILURE, dev, ax) != RETRY)
+    return DE_FAILINT24;
+  return SUCCESS;
+}
+
 DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
     BOOL check_break)
 {
@@ -222,11 +237,15 @@ DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_check(s->sft_shroff, s->sft_posit,
-                                 (UDWORD)n, s->sft_dcb->dpb_device,
-                                 0x3f);
-    if (rc != SUCCESS)
-      return rc;
+    COUNT rc;
+    while ((rc = share_access_check(s->sft_shroff, s->sft_posit,
+                                    (UDWORD)n)) != SUCCESS)
+    {
+      rc = share_error(rc, s->sft_mode, EFLG_DATA,
+                       s->sft_flags & SFT_FDMASK, s->sft_dcb->dpb_device, 0x3f);
+      if (rc != SUCCESS)
+        return rc;
+    }
   }
   /* /// End of additions for SHARE - Ron Cemer */
   return rwblock(sft_idx, bp, n, XFR_READ);
@@ -313,11 +332,15 @@ DWORD DosWriteSftUnchecked(int sft_idx, size_t n, __XFAR(void)bp)
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_check(s->sft_shroff, s->sft_posit,
-                                 (UDWORD)n, s->sft_dcb->dpb_device,
-                                 0x40);
-    if (rc != SUCCESS)
-      return rc;
+    COUNT rc;
+    while ((rc = share_access_check(s->sft_shroff, s->sft_posit,
+                                    (UDWORD)n)) != SUCCESS)
+    {
+      rc = share_error(rc, s->sft_mode, EFLG_DATA | EFLG_WRITE,
+                       s->sft_flags & SFT_FDMASK, s->sft_dcb->dpb_device, 0x40);
+      if (rc != SUCCESS)
+        return rc;
+    }
   }
   /* /// End of additions for SHARE - Ron Cemer */
   return rwblock(sft_idx, bp, n, XFR_WRITE);
@@ -663,12 +686,18 @@ long DosOpenSft(const char FAR * fname, unsigned flags, unsigned attrib)
     struct cds FAR *cdsp = get_cds(PriPathName[0] - 'A');
     if (!cdsp || !cdsp->cdsDpb)
       return DE_ACCESS;
-    if ((sftp->sft_shroff =
+    while ((sftp->sft_shroff =
          share_open_file(PriPathName, cu_psp,
                           flags & 0x03, (flags >> 4) & 0x07,
-                          !!(attrib & D_RDONLY),
-                          cdsp->cdsDpb->dpb_device, 0x3d)) < 0)
-      return sftp->sft_shroff;
+                          !!(attrib & D_RDONLY))) < 0)
+    {
+      COUNT rc = sftp->sft_shroff;
+      if (rc == DE_SHARING)
+        rc = share_error(rc, flags, EFLG_DIR, PriPathName[0] - 'A',
+                         cdsp->cdsDpb->dpb_device, 0x3d);
+      if (rc != SUCCESS)
+        return rc;
+    }
   }
 
 /* /// End of additions for SHARE.  - Ron Cemer */
@@ -1286,9 +1315,22 @@ COUNT DosSetFattr(const char FAR * name, UWORD attrib)
   {
     UWORD mode, psp;
     /* SHARE refuses to change attrs if file is opened */
-    if (share_is_file_open(PriPathName, &mode, &psp) &&
+    while (share_is_file_open(PriPathName, &mode, &psp) &&
         (((mode >> 8) != 0 /* SHARE_COMPAT */) || psp != cu_psp))
-      return DE_ACCESS;
+    {
+      int drive = PriPathName[0] - 'A';
+      struct cds FAR *cdsp = get_cds(drive);
+      COUNT rc;
+
+      /* MS-DOS treats this like a compat-mode open: if the file is open
+         in a sharing mode, raise INT 24h */
+      if ((mode >> 8) == 0 || !cdsp || !cdsp->cdsDpb)
+        return DE_ACCESS;
+      rc = share_error(DE_SHARING, _O_COMPAT, EFLG_DIR, drive,
+                       cdsp->cdsDpb->dpb_device, 0x43);
+      if (rc != SUCCESS)
+        return rc;
+    }
   }
   return dos_setfattr(PriPathName, attrib);
 }

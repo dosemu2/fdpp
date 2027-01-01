@@ -447,9 +447,9 @@ dispatch:
       lr.AH == 0x6c)
   {
     CLEAR_CARRY_FLAG();
-    if (lr.AH != 0x59)
-      CritErrCode = SUCCESS;
   }
+  if (lr.AH > 0x0c && lr.AH != 0x59)
+    ext_error_set = FALSE;
   /* Clear carry by default for these functions */
 
   /*
@@ -1026,12 +1026,7 @@ dispatch:
       rc = DosDevIOctl(&lr);      /* can set critical error code! */
 
       if (rc < SUCCESS)
-      {
-        lr.AX = -rc;
-        if (rc != DE_DEVICE && rc != DE_ACCESS)
-          CritErrCode = lr.AX;
-        goto error_carry;
-      }
+        goto error_exit;
       break;
 
       /* Duplicate File Handle                                        */
@@ -1686,9 +1681,8 @@ short_check:
 error_invalid:
   rc = DE_INVLDFUNC;
 error_exit:
-  lr.AX = -rc;
-  if (CritErrCode == SUCCESS)
-    CritErrCode = lr.AX;      /* Maybe set */
+  set_ext_error(rc, (lr.AH == 0x5c) ? EL_DISK : EL_UNKNOWN);
+  lr.AX = -compat_error(lr.AH, rc);
 error_carry:
   SET_CARRY_FLAG();
 exit_dispatch:

@@ -183,9 +183,7 @@ static void retry_delay(void)
 
 static WORD do_open_check(
 	UWORD fileno,		/* file_table entry number */
-	BOOL rdonly,
-	__FAR(struct dhdr) lpDevice,
-	UWORD ax)
+	BOOL rdonly)
 {
 	file_t *p;
 	file_t *fptr = &file_table[fileno];
@@ -228,36 +226,15 @@ static WORD do_open_check(
 			break;
 
 		case 3:		/* succeed if file read-only, else fail with error 05h */
+		case 4:		/* the same, but the caller raises int 24h */
 			if (rdonly)
 				break;
 			/* fall through */
 		case 1:		/* fail with error code 05h */
+		case 2:		/* the same, but the caller raises int 24h */
 			free_file_table_entry(fileno);
 			/* XXX contrary to RBIL, testlock.exe expects error 20h here -stsp*/
 			return DE_SHARING;
-
-		case 4:		/* succeed if file read-only, else fail with int 24h */
-			if (rdonly)
-				break;
-			/* fall through */
-		case 2:		/* fail with int 24h */
-			if (lpDevice) {
-				UWORD flags;
-				UWORD err;
-
-				flags = 0x0e00;	/* disk I/O; fail allowed; data area */
-				err = 0x0d;	/* sharing violation */
-				if ( (fptr->filename[0]!='\0') && (fptr->filename[1]==':') )
-					flags |= fptr->filename[0]-'A';
-				free_file_table_entry(fileno);
-				share_criterr(flags, err, lpDevice, ax);
-			} else {
-				/* No device: share_open_file() is going to
-				   retry and doesn't want INT 24h yet.  The entry
-				   must be freed here too, or each retry leaks one. */
-				free_file_table_entry(fileno);
-			}
-			return DE_SHARING;			/* sharing violation */
 		}
 		break;
 	}
@@ -270,9 +247,7 @@ static WORD try_open_file
 	 UWORD psp,/* psp segment address of owner process */
 	 WORD openmode,		/* 0=read-only, 1=write-only, 2=read-write */
 	 WORD sharemode,	/* SHARE_COMPAT, etc... */
-	 BOOL rdonly,
-	 __FAR(struct dhdr) lpDevice,
-	 UWORD ax)
+	 BOOL rdonly)
 {
 
 	unsigned int i;
@@ -315,38 +290,28 @@ static WORD try_open_file
 	fptr->sharemode = (unsigned char)sharemode;
 		/* Do the sharing check and return fileno if
 		   okay, or < 0 (and free the entry) if error. */
-	return do_open_check(fileno, rdonly, lpDevice, ax);
+	return do_open_check(fileno, rdonly);
 }
 
 	/* DOS calls this to see if it's okay to open the file.
 	   Returns a file_table entry number to use (>= 0) if okay
-	   to open.  Otherwise returns < 0 and may generate a critical
-	   error.  If < 0 is returned, it is the negated error return
-	   code, so DOS simply negates this value and returns it in
-	   AX.
-	   A busy file is retried NetRetry times.  Only the last attempt
-	   may generate a critical error. */
+	   to open.  Otherwise returns < 0, the negated error return
+	   code.  The caller generates a critical error if needed.
+	   A busy file is retried NetRetry times before that. */
 WORD share_open_file
 	(const char FAR *filename,/* FAR  pointer to fully qualified filename */
 	 UWORD psp,/* psp segment address of owner process */
 	 WORD openmode,		/* 0=read-only, 1=write-only, 2=read-write */
 	 WORD sharemode,	/* SHARE_COMPAT, etc... */
-	 BOOL rdonly,
-	 __FAR(struct dhdr) lpDevice,
-	 UWORD ax)
+	 BOOL rdonly)
 {
-	UWORD retry;
+	UWORD retry = NetRetry;
+	WORD rc;
 
-	for (retry = NetRetry; retry; retry--) {
-			/* NULL instead of lpDevice: fail silently, without INT 24h */
-		WORD rc = try_open_file(filename, psp, openmode, sharemode,
-					rdonly, NULL, ax);
-		if (rc != DE_SHARING) return rc;
+	while ((rc = try_open_file(filename, psp, openmode, sharemode,
+				rdonly)) == DE_SHARING && retry--)
 		retry_delay();
-	}
-		/* the last attempt: pass lpDevice, so that INT 24h is raised */
-	return try_open_file(filename, psp, openmode, sharemode,
-				rdonly, lpDevice, ax);
+	return rc;
 }
 
 	/* DOS calls this to record the fact that it has successfully
@@ -391,39 +356,22 @@ static WORD do_access_check(
 	/* DOS calls this to determine whether it can access (read or
 	   write) a specific section of a file.
 	   Returns zero if okay to access or lock (no portion of the
-	   region is already locked).  Otherwise returns non-zero and
-	   generates a critical error (if allowcriter is non-zero).
-	   If non-zero is returned, it is the negated return value for
-	   the DOS call.
+	   region is already locked).  Otherwise returns non-zero, the
+	   negated return value for the DOS call.  The caller generates
+	   a critical error if needed.
 	   A locked region is retried NetRetry times before that. */
 WORD share_access_check(
 	 WORD fileno,		/* file_table entry number */
 	 UDWORD ofs,	/* offset into file */
-	 UDWORD len,	/* length (in bytes) of region to access */
-	 struct dhdr FAR * lpDevice,	/* allow a critical error to be generated */
-	 UWORD ax)
+	 UDWORD len)	/* length (in bytes) of region to access */
 {
 	UWORD retry = NetRetry;
-	int err;
+	WORD rc;
 
-	while ((err = do_access_check(fileno, ofs, len, 1)) == DE_LOCK &&
+	while ((rc = do_access_check(fileno, ofs, len, 1)) == DE_LOCK &&
 			retry--)
 		retry_delay();
-	if (err) {
-		if (lpDevice) {
-			file_t *fptr = &file_table[fileno];
-			UWORD flags;
-			UWORD err;
-
-			flags = 0x0e00;	/* disk I/O; fail allowed; data area */
-			err = 0x0e;	/* lock violation */
-			if ( (fptr->filename[0]!='\0') && (fptr->filename[1]==':') )
-				flags |= fptr->filename[0]-'A';
-			share_criterr(flags, err, lpDevice, ax);
-		}
-		return DE_ACCESS;		/* access denied */
-	}
-	return 0;
+	return rc;
 }
 
 	/* DOS calls this to lock or unlock a specific section of a file.

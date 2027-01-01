@@ -262,8 +262,12 @@ UBYTE FcbReadWrite(xfcb FAR * lpXfcb, UCOUNT recno, int mode)
   /* Now update the fcb and compute where we need to position     */
   /* to.                                                          */
   lPosit = FcbRec(lpFcb) * recsiz;
-  if ((CritErrCode = -SftSeek(lpFcb->fcb_sftno, lPosit, 0)) != SUCCESS)
+  nTransfer = SftSeek(lpFcb->fcb_sftno, lPosit, 0);
+  if (nTransfer != SUCCESS)
+  {
+    set_ext_error((COUNT)nTransfer, EL_UNKNOWN);
     return FCB_ERR_NODATA;
+  }
 
   /* Do the read                                                  */
   if ((mode & ~XFR_FCB_RANDOM) == XFR_READ)
@@ -271,7 +275,10 @@ UBYTE FcbReadWrite(xfcb FAR * lpXfcb, UCOUNT recno, int mode)
   else
     nTransfer = DosWriteSft(lpFcb->fcb_sftno, size, dta);
   if (nTransfer < 0)
-    CritErrCode = -(WORD)nTransfer;
+  {
+    set_ext_error((COUNT)nTransfer, EL_UNKNOWN);
+    return FCB_ERR_NODATA;
+  }
 
   /* Now find out how we will return and do it.                   */
   if (mode & XFR_WRITE)
@@ -325,7 +332,7 @@ UBYTE FcbGetFileSize(xfcb FAR * lpXfcb)
       return FCB_SUCCESS;
   }
   else
-    CritErrCode = -sft_idx;
+    set_ext_error(sft_idx, EL_UNKNOWN);
   return FCB_ERROR;
 }
 
@@ -423,7 +430,7 @@ UBYTE FcbOpen(xfcb FAR * lpXfcb, unsigned flags)
   sft_idx = (short)DosOpenSft(SecPathName, flags, attr);
   if (sft_idx < 0)
   {
-    CritErrCode = -sft_idx;
+    set_ext_error(sft_idx, EL_UNKNOWN);
     return FCB_ERROR;
   }
 
