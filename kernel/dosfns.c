@@ -222,11 +222,14 @@ DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_check(s->sft_shroff, s->sft_posit,
-                                 (UDWORD)n, s->sft_dcb->dpb_device,
-                                 0x3f);
+    int rc = share_access_check(s->sft_shroff, s->sft_posit, (UDWORD)n);
     if (rc != SUCCESS)
+    {
+      /* disk I/O; fail allowed; data area.  0x0e: lock violation */
+      share_criterr(0x0e00 | (s->sft_flags & SFT_FDMASK), 0x0e,
+                    s->sft_dcb->dpb_device, 0x3f);
       return rc;
+    }
   }
   /* /// End of additions for SHARE - Ron Cemer */
   return rwblock(sft_idx, bp, n, XFR_READ);
@@ -313,11 +316,14 @@ DWORD DosWriteSftUnchecked(int sft_idx, size_t n, __XFAR(void)bp)
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_check(s->sft_shroff, s->sft_posit,
-                                 (UDWORD)n, s->sft_dcb->dpb_device,
-                                 0x40);
+    int rc = share_access_check(s->sft_shroff, s->sft_posit, (UDWORD)n);
     if (rc != SUCCESS)
+    {
+      /* disk I/O; fail allowed; data area.  0x0e: lock violation */
+      share_criterr(0x0e00 | (s->sft_flags & SFT_FDMASK), 0x0e,
+                    s->sft_dcb->dpb_device, 0x40);
       return rc;
+    }
   }
   /* /// End of additions for SHARE - Ron Cemer */
   return rwblock(sft_idx, bp, n, XFR_WRITE);
@@ -666,9 +672,14 @@ long DosOpenSft(const char FAR * fname, unsigned flags, unsigned attrib)
     if ((sftp->sft_shroff =
          share_open_file(PriPathName, cu_psp,
                           flags & 0x03, (flags >> 4) & 0x07,
-                          !!(attrib & D_RDONLY),
-                          cdsp->cdsDpb->dpb_device, 0x3d)) < 0)
+                          !!(attrib & D_RDONLY))) < 0)
+    {
+      if (sftp->sft_shroff == DE_SHARING && (flags & 0x70) == _O_COMPAT)
+        /* disk I/O; fail allowed; data area.  0x0d: sharing violation */
+        share_criterr(0x0e00 | (PriPathName[0] - 'A'), 0x0d,
+                      cdsp->cdsDpb->dpb_device, 0x3d);
       return sftp->sft_shroff;
+    }
   }
 
 /* /// End of additions for SHARE.  - Ron Cemer */
