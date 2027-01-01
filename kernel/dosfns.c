@@ -207,17 +207,6 @@ STATIC WORD share_access_retry(sft FAR *s, size_t n, struct dhdr FAR *dev,
   return share_access_check(s->sft_shroff, s->sft_posit, (UDWORD)n, dev, ax);
 }
 
-/* The redirector doesn't retry by itself, so do that for it */
-STATIC DWORD remote_rw_retry(unsigned cmd, sft FAR *s, size_t n)
-{
-  UWORD retry = NetRetry;
-  DWORD rc;
-
-  while ((rc = remote_rw(cmd, s, n)) == DE_LOCK && retry--)
-    share_delay();
-  return rc;
-}
-
 DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
     BOOL check_break)
 {
@@ -247,7 +236,7 @@ DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
     lpCurSft = s;
     current_filepos = s->sft_posit;     /* needed for MSCDEX */
     dta = bp;
-    XferCount = remote_rw_retry(REM_READ, s, n);
+    XferCount = remote_rw(REM_READ, s, n);
     dta = save_dta;
     return XferCount;
   }
@@ -335,7 +324,7 @@ DWORD DosWriteSftUnchecked(int sft_idx, size_t n, __XFAR(void)bp)
     lpCurSft = s;
     current_filepos = s->sft_posit;     /* needed for MSCDEX */
     dta = bp;
-    XferCount = remote_rw_retry(REM_WRITE, s, n);
+    XferCount = remote_rw(REM_WRITE, s, n);
     dta = save_dta;
     return XferCount;
   }
@@ -668,7 +657,6 @@ long DosOpenSft(const char FAR * fname, unsigned flags, unsigned attrib)
   {
     int status;
     unsigned cmd;
-    UWORD retry;
     if ((flags & (_O_TRUNC | _O_CREAT)) == _O_CREAT)
       attrib |= 0x100;
 
@@ -686,10 +674,7 @@ long DosOpenSft(const char FAR * fname, unsigned flags, unsigned attrib)
       cmd = REM_OPEN;
       attrib = (BYTE)flags;
     }
-    retry = NetRetry;
-    while ((status = (WORD)network_redirector_mx(cmd, sftp, attrib)) ==
-           DE_SHARING && retry--)
-      share_delay();
+    status = (WORD)network_redirector_mx(cmd, sftp, attrib);
     if (status >= SUCCESS)
     {
       if (sftp->sft_count == 0)
