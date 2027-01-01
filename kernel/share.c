@@ -168,6 +168,19 @@ static void free_file_table_entry(int fileno) {
 
 #define fnmatches(fn1, fn2) (strcmp(fn1, fn2) == 0)
 
+	/* Wait before the next attempt to access a busy file.  MS-DOS
+	   spins NetDelay * 64K times here, we wait 1us per spin and let
+	   others run. */
+static void retry_delay(void)
+{
+	iregs regs = {};
+
+	if (!NetDelay) return;
+	regs.a.x = 0x8600;
+	regs.c.x = NetDelay;		/* cx:dx = time in us */
+	call_intr(0x15, MK_FAR_SCP(regs));
+}
+
 static WORD do_open_check(
 	UWORD fileno,		/* file_table entry number */
 	BOOL rdonly,
@@ -239,9 +252,9 @@ static WORD do_open_check(
 				free_file_table_entry(fileno);
 				share_criterr(flags, err, lpDevice, ax);
 			} else {
-				/* No device: the caller is going to retry and
-				   doesn't want INT 24h yet.  The entry must
-				   be freed here too, or each retry leaks one. */
+				/* No device: share_open_file() is going to
+				   retry and doesn't want INT 24h yet.  The entry
+				   must be freed here too, or each retry leaks one. */
 				free_file_table_entry(fileno);
 			}
 			return DE_SHARING;			/* sharing violation */
@@ -251,13 +264,8 @@ static WORD do_open_check(
 	return fileno;
 }
 
-	/* DOS calls this to see if it's okay to open the file.
-	   Returns a file_table entry number to use (>= 0) if okay
-	   to open.  Otherwise returns < 0 and may generate a critical
-	   error.  If < 0 is returned, it is the negated error return
-	   code, so DOS simply negates this value and returns it in
-	   AX. */
-WORD share_open_file
+	/* One attempt to open the file, see share_open_file(). */
+static WORD try_open_file
 	(const char FAR *filename,/* FAR  pointer to fully qualified filename */
 	 UWORD psp,/* psp segment address of owner process */
 	 WORD openmode,		/* 0=read-only, 1=write-only, 2=read-write */
@@ -310,6 +318,37 @@ WORD share_open_file
 	return do_open_check(fileno, rdonly, lpDevice, ax);
 }
 
+	/* DOS calls this to see if it's okay to open the file.
+	   Returns a file_table entry number to use (>= 0) if okay
+	   to open.  Otherwise returns < 0 and may generate a critical
+	   error.  If < 0 is returned, it is the negated error return
+	   code, so DOS simply negates this value and returns it in
+	   AX.
+	   A busy file is retried NetRetry times.  Only the last attempt
+	   may generate a critical error. */
+WORD share_open_file
+	(const char FAR *filename,/* FAR  pointer to fully qualified filename */
+	 UWORD psp,/* psp segment address of owner process */
+	 WORD openmode,		/* 0=read-only, 1=write-only, 2=read-write */
+	 WORD sharemode,	/* SHARE_COMPAT, etc... */
+	 BOOL rdonly,
+	 __FAR(struct dhdr) lpDevice,
+	 UWORD ax)
+{
+	UWORD retry;
+
+	for (retry = NetRetry; retry; retry--) {
+			/* NULL instead of lpDevice: fail silently, without INT 24h */
+		WORD rc = try_open_file(filename, psp, openmode, sharemode,
+					rdonly, NULL, ax);
+		if (rc != DE_SHARING) return rc;
+		retry_delay();
+	}
+		/* the last attempt: pass lpDevice, so that INT 24h is raised */
+	return try_open_file(filename, psp, openmode, sharemode,
+				rdonly, lpDevice, ax);
+}
+
 	/* DOS calls this to record the fact that it has successfully
 	   closed a file, or the fact that the open for this file failed. */
 void share_close_file(WORD fileno) {		/* file_table entry number */
@@ -355,7 +394,8 @@ static WORD do_access_check(
 	   region is already locked).  Otherwise returns non-zero and
 	   generates a critical error (if allowcriter is non-zero).
 	   If non-zero is returned, it is the negated return value for
-	   the DOS call. */
+	   the DOS call.
+	   A locked region is retried NetRetry times before that. */
 WORD share_access_check(
 	 WORD fileno,		/* file_table entry number */
 	 UDWORD ofs,	/* offset into file */
@@ -363,7 +403,11 @@ WORD share_access_check(
 	 struct dhdr FAR * lpDevice,	/* allow a critical error to be generated */
 	 UWORD ax)
 {
-	int err = do_access_check(fileno, ofs, len, 1);
+	UWORD retry = NetRetry;
+	int err;
+
+	while ((err = do_access_check(fileno, ofs, len, 1)) && retry--)
+		retry_delay();
 	if (err) {
 		if (lpDevice) {
 			file_t *fptr = &file_table[fileno];
