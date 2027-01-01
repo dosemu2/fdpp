@@ -153,6 +153,21 @@ sft FAR *get_sft(UCOUNT hndl)
   return idx_to_sft(get_sft_idx(hndl));
 }
 
+/* SHARE reports a conflict, and its NetRetry attempts are over.  Like
+   MS-DOS, raise INT 24h if the file is opened in compatibility mode or by
+   FCB.  Return SUCCESS to try again if the handler wants that, or the
+   error to fail with. */
+STATIC COUNT share_error(COUNT rc, unsigned mode, UBYTE flags, UBYTE drive,
+                         struct dhdr FAR *dev, UWORD ax)
+{
+  if (!(mode & _O_FCB) && (mode & 0x70) != _O_COMPAT)
+    return rc;
+  if (share_criterr(((EFLG_RETRY | EFLG_ABORT | flags) << 8) | drive,
+                    E24_GEN_FAILURE, dev, ax) != RETRY)
+    return DE_FAILINT24;
+  return SUCCESS;
+}
+
 DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
     BOOL check_break)
 {
@@ -222,13 +237,14 @@ DWORD DosReadSftExt(int sft_idx, size_t n, void FAR *bp, BOOL allow_echo,
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_check(s->sft_shroff, s->sft_posit, (UDWORD)n);
-    if (rc != SUCCESS)
+    COUNT rc;
+    while ((rc = share_access_check(s->sft_shroff, s->sft_posit,
+                                    (UDWORD)n)) != SUCCESS)
     {
-      /* disk I/O; fail allowed; data area.  0x0e: lock violation */
-      share_criterr(0x0e00 | (s->sft_flags & SFT_FDMASK), 0x0e,
-                    s->sft_dcb->dpb_device, 0x3f);
-      return rc;
+      rc = share_error(rc, s->sft_mode, EFLG_DATA,
+                       s->sft_flags & SFT_FDMASK, s->sft_dcb->dpb_device, 0x3f);
+      if (rc != SUCCESS)
+        return rc;
     }
   }
   /* /// End of additions for SHARE - Ron Cemer */
@@ -316,13 +332,14 @@ DWORD DosWriteSftUnchecked(int sft_idx, size_t n, __XFAR(void)bp)
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    int rc = share_access_check(s->sft_shroff, s->sft_posit, (UDWORD)n);
-    if (rc != SUCCESS)
+    COUNT rc;
+    while ((rc = share_access_check(s->sft_shroff, s->sft_posit,
+                                    (UDWORD)n)) != SUCCESS)
     {
-      /* disk I/O; fail allowed; data area.  0x0e: lock violation */
-      share_criterr(0x0e00 | (s->sft_flags & SFT_FDMASK), 0x0e,
-                    s->sft_dcb->dpb_device, 0x40);
-      return rc;
+      rc = share_error(rc, s->sft_mode, EFLG_DATA | EFLG_WRITE,
+                       s->sft_flags & SFT_FDMASK, s->sft_dcb->dpb_device, 0x40);
+      if (rc != SUCCESS)
+        return rc;
     }
   }
   /* /// End of additions for SHARE - Ron Cemer */
@@ -669,16 +686,17 @@ long DosOpenSft(const char FAR * fname, unsigned flags, unsigned attrib)
     struct cds FAR *cdsp = get_cds(PriPathName[0] - 'A');
     if (!cdsp || !cdsp->cdsDpb)
       return DE_ACCESS;
-    if ((sftp->sft_shroff =
+    while ((sftp->sft_shroff =
          share_open_file(PriPathName, cu_psp,
                           flags & 0x03, (flags >> 4) & 0x07,
                           !!(attrib & D_RDONLY))) < 0)
     {
-      if (sftp->sft_shroff == DE_SHARING && (flags & 0x70) == _O_COMPAT)
-        /* disk I/O; fail allowed; data area.  0x0d: sharing violation */
-        share_criterr(0x0e00 | (PriPathName[0] - 'A'), 0x0d,
-                      cdsp->cdsDpb->dpb_device, 0x3d);
-      return sftp->sft_shroff;
+      COUNT rc = sftp->sft_shroff;
+      if (rc == DE_SHARING)
+        rc = share_error(rc, flags, EFLG_DIR, PriPathName[0] - 'A',
+                         cdsp->cdsDpb->dpb_device, 0x3d);
+      if (rc != SUCCESS)
+        return rc;
     }
   }
 

@@ -366,12 +366,12 @@ WORD share_access_check(
 	 UDWORD len)	/* length (in bytes) of region to access */
 {
 	UWORD retry = NetRetry;
-	int err;
+	WORD rc;
 
-	while ((err = do_access_check(fileno, ofs, len, 1)) == DE_LOCK &&
+	while ((rc = do_access_check(fileno, ofs, len, 1)) == DE_LOCK &&
 			retry--)
 		retry_delay();
-	return err ? DE_ACCESS : SUCCESS;
+	return rc;
 }
 
 	/* DOS calls this to lock or unlock a specific section of a file.
